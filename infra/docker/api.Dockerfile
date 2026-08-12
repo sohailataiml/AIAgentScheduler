@@ -21,6 +21,11 @@ COPY apps/api/alembic.ini ./alembic.ini
 COPY apps/api/alembic ./alembic
 COPY apps/api/yuno ./yuno
 
+# Entry points that are not Python modules. Compose runs the two ARQ processes
+# as separate services; a host that bills per service can run both from here.
+COPY infra/render/run-workers.sh /usr/local/bin/run-workers
+RUN chmod +x /usr/local/bin/run-workers
+
 # `--no-deps` keeps the pinned set above authoritative.
 RUN pip install --no-deps .
 

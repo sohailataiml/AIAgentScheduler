@@ -1,0 +1,167 @@
+# Yuno on Render.
+#
+#   dashboard.render.com -> New -> Blueprint -> pick this repo
+#
+# Six pieces, matching infra/compose.yaml with two deployment-shaped
+# differences that are called out where they occur:
+#
+#   yuno-postgres   managed PostgreSQL   the source of truth
+#   yuno-keyvalue   managed Key Value    queues and SSE wake-ups only
+#   yuno-api        web service          FastAPI control plane
+#   yuno-worker     background worker    both ARQ processes (see run-workers.sh)
+#   yuno-console    web service          Next.js console
+#
+# Migrations run from the API's preDeployCommand, so the schema is upgraded
+# once per deploy rather than concurrently in every replica - the same property
+# the one-shot `migrate` service gives Compose.
+
+services:
+  # --- control plane ------------------------------------------------------
+  - type: web
+    name: yuno-api
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./infra/docker/api.Dockerfile
+    dockerContext: .
+    dockerCommand: uvicorn yuno.main:app --host 0.0.0.0 --port 8000 --proxy-headers
+    healthCheckPath: /health/live
+    autoDeployTrigger: commit
+    # Runs to completion before the new instance takes traffic, and a failure
+    # aborts the deploy - so the console is never reachable against a schema
+    # that has not been upgraded.
+    preDeployCommand: alembic upgrade head && python -m yuno.scripts.seed
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: yuno-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: yuno-keyvalue
+          property: connectionString
+      - key: PORT
+        value: 8000
+      - key: ENVIRONMENT
+        value: render
+      - key: AGENT_RUNTIME
+        # The deterministic in-process runtime. Set to `openclaw` and supply
+        # OPENCLAW_BASE_URL to point at a real gateway; nothing else changes.
+        value: fake
+      - key: LOG_LEVEL
+        value: INFO
+      # Set in the dashboard, not here. A blueprint is committed to a public
+      # repository; a credential in it is a published credential.
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: TELEGRAM_ALLOWED_CHAT_IDS
+        sync: false
+      - key: OPENCLAW_GATEWAY_TOKEN
+        sync: false
+      # CORS. Filled in after the console exists - see the note at the bottom.
+      - key: WEB_ORIGIN
+        sync: false
+      - key: API_PUBLIC_URL
+        sync: false
+
+  # --- durable work -------------------------------------------------------
+  - type: worker
+    name: yuno-worker
+    runtime: docker
+    # Render has no free plan for background workers. One service runs both ARQ
+    # processes; the queues stay separate, which is the property that matters.
+    # For production, delete `dockerCommand` here and split this into two
+    # services with `arq yuno.workers.main.WorkerSettings` and
+    # `arq yuno.workers.main.SchedulerSettings`.
+    plan: starter
+    region: oregon
+    dockerfilePath: ./infra/docker/api.Dockerfile
+    dockerContext: .
+    dockerCommand: run-workers
+    autoDeployTrigger: commit
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: yuno-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: yuno-keyvalue
+          property: connectionString
+      - key: SERVICE_NAME
+        value: yuno-worker
+      - key: AGENT_RUNTIME
+        value: fake
+      - key: LOG_LEVEL
+        value: INFO
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: OPENCLAW_GATEWAY_TOKEN
+        sync: false
+
+  # --- console ------------------------------------------------------------
+  - type: web
+    name: yuno-console
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./infra/docker/web.Dockerfile
+    dockerContext: .
+    dockerCommand: node apps/web/server.js
+    healthCheckPath: /
+    autoDeployTrigger: commit
+    envVars:
+      - key: PORT
+        value: 3000
+      # Read per request and handed to the browser by the root layout, because
+      # Next.js bakes NEXT_PUBLIC_* into the client bundle at build time and
+      # Render has no build arguments. See apps/web/lib/api/config.ts.
+      - key: API_PUBLIC_URL
+        fromService:
+          type: web
+          name: yuno-api
+          property: url
+      - key: API_INTERNAL_URL
+        fromService:
+          type: web
+          name: yuno-api
+          property: url
+
+  # --- queues and wake-ups ------------------------------------------------
+  - type: keyvalue
+    name: yuno-keyvalue
+    plan: free
+    region: oregon
+    # Reachable only from services in this Render account.
+    ipAllowList: []
+    # The free plan has no persistence, and that is acceptable here rather than
+    # merely tolerable: Redis carries queue entries and SSE wake-ups, never a
+    # record. Losing it costs latency - the recovery sweeps re-enqueue from
+    # PostgreSQL - and loses no run, message, memory, schedule, or delivery.
+
+databases:
+  - name: yuno-postgres
+    plan: free
+    region: oregon
+    # Render deletes a free database 30 days after creation. The seed is
+    # idempotent and runs on every deploy, so the demo rebuilds itself; move to
+    # basic-256mb for anything that has to outlive that.
+    postgresMajorVersion: "16"
+
+# --- after the first deploy -------------------------------------------------
+#
+# `WEB_ORIGIN` and `API_PUBLIC_URL` on yuno-api are left unset above on purpose.
+# The API needs the console's origin for CORS and the console needs the API's,
+# which is circular, and Render resolves `fromService` before either URL exists.
+# Set both on yuno-api once, in the dashboard:
+#
+#   WEB_ORIGIN     = https://yuno-console.onrender.com
+#   API_PUBLIC_URL = https://yuno-api.onrender.com
+#
+# Substitute the real URLs if Render suffixed a name that was already taken.
