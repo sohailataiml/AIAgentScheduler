@@ -1,0 +1,177 @@
+# Local Yuno stack.
+#
+#   docker compose -f infra/compose.yaml up --build
+#
+# One command is the whole setup. Startup order is enforced by conditions rather
+# than by sleeping: postgres and redis must be healthy, then the one-shot
+# `migrate` service must exit 0, then `seed` populates the demo workspace, and
+# only then do api, worker, and scheduler start. Migrations therefore never run
+# concurrently in multiple replicas, and the console is never reachable against
+# a schema that has not been upgraded.
+#
+# Optional profiles:
+#   --profile poller   Telegram long polling, for local development without a
+#                      public HTTPS URL. Never run it while a webhook is
+#                      registered: Telegram refuses getUpdates in that state.
+
+name: yuno
+
+x-api-image: &api-image
+  build:
+    context: ..
+    dockerfile: infra/docker/api.Dockerfile
+  # Configuration comes from the repository-root .env (created by `make setup`).
+  env_file:
+    - ../.env
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-yuno}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-yuno}
+      POSTGRES_DB: ${POSTGRES_DB:-yuno}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-yuno} -d ${POSTGRES_DB:-yuno}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+  # One-shot schema upgrade. Everything that touches the database waits for it.
+  migrate:
+    <<: *api-image
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    healthcheck:
+      disable: true
+
+  # Demo agents, workflows, and the installable templates. Idempotent: an agent
+  # or a published workflow that already exists is left exactly as it is, so
+  # this is safe on every `up` rather than only on a fresh volume.
+  seed:
+    <<: *api-image
+    command: ["python", "-m", "yuno.scripts.seed"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      disable: true
+
+  api:
+    <<: *api-image
+    command:
+      ["uvicorn", "yuno.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      seed:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *api-image
+    command: ["arq", "yuno.workers.main.WorkerSettings"]
+    environment:
+      SERVICE_NAME: yuno-worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      disable: true
+
+  scheduler:
+    <<: *api-image
+    command: ["arq", "yuno.workers.main.SchedulerSettings"]
+    environment:
+      SERVICE_NAME: yuno-scheduler
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      disable: true
+
+  # Long polling for local development. Opt-in, because Telegram refuses
+  # getUpdates while a webhook is registered and running both at once would look
+  # like messages arriving at random.
+  telegram-poller:
+    <<: *api-image
+    profiles: ["poller"]
+    command: ["python", "-m", "yuno.channels.telegram.poller"]
+    environment:
+      SERVICE_NAME: yuno-telegram-poller
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      disable: true
+
+  web:
+    build:
+      context: ..
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+    environment:
+      # Browser calls go to the published port; server components use the
+      # Compose network name.
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+      API_INTERNAL_URL: ${API_INTERNAL_URL:-http://api:8000}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:

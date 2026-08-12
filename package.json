@@ -1,0 +1,36 @@
+{
+  "name": "yuno",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Yuno AI Agent Orchestration Platform",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "up": "docker compose --env-file .env -f infra/compose.yaml up --build -d",
+    "up:fg": "docker compose --env-file .env -f infra/compose.yaml up --build",
+    "down": "docker compose --env-file .env -f infra/compose.yaml down",
+    "logs": "docker compose --env-file .env -f infra/compose.yaml logs -f",
+    "migrate": "docker compose --env-file .env -f infra/compose.yaml run --rm migrate",
+    "seed": "docker compose --env-file .env -f infra/compose.yaml run --rm seed",
+    "contracts": "node scripts/generate-contracts.mjs",
+    "lint": "pnpm run lint:web && pnpm run lint:api",
+    "lint:web": "pnpm --filter @yuno/web run lint",
+    "lint:api": "node scripts/py.mjs -m ruff check . && node scripts/py.mjs -m ruff format --check .",
+    "format": "node scripts/py.mjs -m ruff format . && pnpm --filter @yuno/web run format",
+    "typecheck": "pnpm run typecheck:web && pnpm run typecheck:api",
+    "typecheck:web": "pnpm --filter @yuno/web run typecheck && pnpm --filter @yuno/contracts run typecheck",
+    "typecheck:api": "node scripts/py.mjs -m mypy yuno",
+    "test": "pnpm run test:api && pnpm run test:web",
+    "test:api": "node scripts/py.mjs -m pytest",
+    "test:web": "pnpm --filter @yuno/web run test",
+    "build": "pnpm --filter @yuno/contracts run build && pnpm --filter @yuno/web run build",
+    "e2e": "pnpm --filter @yuno/web run e2e",
+    "poller": "docker compose --env-file .env -f infra/compose.yaml --profile poller up -d telegram-poller"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

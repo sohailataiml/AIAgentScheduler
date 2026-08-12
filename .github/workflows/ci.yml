@@ -1,0 +1,242 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: '3.12'
+  NODE_VERSION: '22'
+
+jobs:
+  backend:
+    name: Backend (lint, types, tests)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: yuno
+          POSTGRES_PASSWORD: yuno
+          POSTGRES_DB: yuno_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U yuno -d yuno_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+
+    env:
+      # Integration tests run for real in CI; they are never silently skipped.
+      TEST_DATABASE_URL: postgresql+asyncpg://yuno:yuno@localhost:5432/yuno_test
+      TEST_REDIS_URL: redis://localhost:6379/15
+      DATABASE_URL: postgresql+asyncpg://yuno:yuno@localhost:5432/yuno_test
+      REDIS_URL: redis://localhost:6379/15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: apps/api/requirements.lock.txt
+
+      - name: Install dependencies
+        working-directory: apps/api
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock.txt
+          pip install --no-deps -e .
+
+      - name: Ruff lint
+        working-directory: apps/api
+        run: ruff check .
+
+      - name: Ruff format check
+        working-directory: apps/api
+        run: ruff format --check .
+
+      - name: mypy
+        working-directory: apps/api
+        run: mypy yuno
+
+      - name: Migrations apply to an empty database
+        working-directory: apps/api
+        run: alembic upgrade head
+
+      - name: pytest
+        working-directory: apps/api
+        # Integration tests run for real here: TEST_DATABASE_URL and
+        # TEST_REDIS_URL are set, so nothing is silently skipped.
+        run: pytest --cov=yuno --cov-report=term-missing --cov-fail-under=80
+
+  frontend:
+    name: Frontend (lint, types, tests, build)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: ESLint + Prettier
+        run: pnpm --filter @yuno/web run lint
+
+      - name: TypeScript
+        run: |
+          pnpm --filter @yuno/contracts run typecheck
+          pnpm --filter @yuno/web run typecheck
+
+      - name: Vitest
+        run: pnpm --filter @yuno/web run test
+
+      - name: Production build
+        run: pnpm --filter @yuno/web run build
+
+  contracts:
+    name: Generated contracts are current
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: apps/api/requirements.lock.txt
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install API package
+        working-directory: apps/api
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock.txt
+          pip install --no-deps -e .
+
+      - name: Regenerate and diff
+        env:
+          YUNO_PYTHON: python
+        run: node scripts/generate-contracts.mjs --check
+
+  e2e:
+    name: End-to-end acceptance (real stack)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Write the environment
+        run: |
+          cp .env.example .env
+          # A webhook secret is required before the ingress endpoint accepts
+          # anything. Without one the Telegram specs skip rather than fail, and
+          # a silently skipped acceptance test is worse than no test at all.
+          sed -i 's|^TELEGRAM_WEBHOOK_SECRET=.*|TELEGRAM_WEBHOOK_SECRET=ci-webhook-secret|' .env
+
+      - name: Start the stack
+        # `up` migrates and seeds before the API starts, so a healthy API means
+        # a ready workspace. There is no separate seed step.
+        run: docker compose --env-file .env -f infra/compose.yaml up --build -d
+
+      - name: Wait for the console
+        run: |
+          for _ in $(seq 1 60); do
+            if curl -fsS http://localhost:3000 >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          echo "the web app never became reachable" >&2
+          exit 1
+
+      - name: Install Playwright
+        run: pnpm --filter @yuno/web exec playwright install --with-deps chromium
+
+      - name: Run the acceptance suite
+        env:
+          E2E_API_URL: http://localhost:8000
+          E2E_WEB_URL: http://localhost:3000
+          E2E_TELEGRAM_WEBHOOK_SECRET: ci-webhook-secret
+        run: pnpm --filter @yuno/web run e2e
+
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose --env-file .env -f infra/compose.yaml logs --tail 200
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose --env-file .env -f infra/compose.yaml down -v
+
+  images:
+    name: Container images build
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/api.Dockerfile
+          push: false
+          load: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/web.Dockerfile
+          push: false
+          load: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

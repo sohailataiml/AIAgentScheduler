@@ -1,0 +1,3 @@
+# The Yuno console is an operator surface, not public content.
+User-agent: *
+Disallow: /

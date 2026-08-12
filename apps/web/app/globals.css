@@ -1,0 +1,398 @@
+/*
+ * Yuno control-plane visual language.
+ *
+ * Direction: technical/editorial. Dense typographic hierarchy, one warm accent
+ * against a cool neutral ramp, and status expressed by shape + label as well as
+ * colour so it is never colour-only.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  --ink-900: oklch(21% 0.02 265);
+  --ink-700: oklch(38% 0.02 265);
+  --ink-500: oklch(55% 0.015 265);
+  --ink-300: oklch(78% 0.01 265);
+
+  --surface-0: oklch(98.5% 0.004 265);
+  --surface-1: oklch(96% 0.006 265);
+  --surface-2: oklch(93% 0.008 265);
+  --line: oklch(88% 0.01 265);
+
+  --accent: oklch(58% 0.16 258);
+  --accent-soft: oklch(94% 0.04 258);
+
+  --ok: oklch(56% 0.13 155);
+  --ok-soft: oklch(94% 0.05 155);
+  --warn: oklch(66% 0.13 75);
+  --warn-soft: oklch(95% 0.06 75);
+  --bad: oklch(56% 0.17 22);
+  --bad-soft: oklch(95% 0.05 22);
+
+  --radius-sm: 4px;
+  --radius-md: 10px;
+  --radius-lg: 18px;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2.5rem;
+  --space-12: 4rem;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.9375rem;
+  --text-lg: 1.125rem;
+  --text-display: clamp(2rem, 1.2rem + 3vw, 3.5rem);
+
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif;
+  --font-mono:
+    ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+
+  --duration: 160ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink-900: oklch(96% 0.01 265);
+    --ink-700: oklch(84% 0.012 265);
+    --ink-500: oklch(68% 0.015 265);
+    --ink-300: oklch(48% 0.015 265);
+
+    --surface-0: oklch(19% 0.015 265);
+    --surface-1: oklch(23% 0.017 265);
+    --surface-2: oklch(27% 0.019 265);
+    --line: oklch(33% 0.02 265);
+
+    --accent: oklch(74% 0.13 258);
+    --accent-soft: oklch(30% 0.06 258);
+
+    --ok: oklch(76% 0.14 155);
+    --ok-soft: oklch(28% 0.06 155);
+    --warn: oklch(80% 0.13 75);
+    --warn-soft: oklch(30% 0.06 75);
+    --bad: oklch(72% 0.16 22);
+    --bad-soft: oklch(30% 0.07 22);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background:
+    radial-gradient(120% 80% at 100% 0%, var(--accent-soft) 0%, transparent 55%), var(--surface-0);
+  color: var(--ink-900);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100dvh;
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+
+.skip-link {
+  position: absolute;
+  left: var(--space-4);
+  top: -3rem;
+  z-index: 10;
+  padding: var(--space-2) var(--space-4);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  transition: top var(--duration) var(--ease);
+}
+
+.skip-link:focus {
+  top: var(--space-4);
+}
+
+.shell {
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-6) var(--space-12);
+}
+
+/* --- masthead ---------------------------------------------------------- */
+
+.masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.wordmark {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  font-size: var(--text-lg);
+  text-decoration: none;
+}
+
+.wordmark .mark {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+  border: 1px solid currentcolor;
+  border-radius: var(--radius-sm);
+  padding: 0.1rem 0.35rem;
+}
+
+.nav {
+  display: flex;
+  /* Seven destinations no longer fit one line on a narrow viewport, and a nav
+     that overflows off-screen hides the page somebody is looking for. */
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.nav a {
+  color: var(--ink-500);
+  text-decoration: none;
+  padding-bottom: 2px;
+  border-bottom: 1px solid transparent;
+  transition:
+    color var(--duration) var(--ease),
+    border-color var(--duration) var(--ease);
+}
+
+.nav a:hover,
+.nav a[aria-current='page'] {
+  color: var(--ink-900);
+  border-bottom-color: var(--accent);
+}
+
+/* --- hero -------------------------------------------------------------- */
+
+.hero {
+  padding: var(--space-12) 0 var(--space-8);
+  max-width: 46rem;
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+  margin: 0 0 var(--space-4);
+}
+
+.hero h1 {
+  font-size: var(--text-display);
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+  margin: 0 0 var(--space-4);
+  text-wrap: balance;
+}
+
+.hero p {
+  font-size: var(--text-lg);
+  color: var(--ink-700);
+  margin: 0;
+  text-wrap: pretty;
+}
+
+/* --- panels ------------------------------------------------------------ */
+
+.panel {
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+}
+
+.panel + .panel {
+  margin-top: var(--space-6);
+}
+
+.panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.panel-head h2 {
+  font-size: var(--text-lg);
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.panel-note {
+  font-size: var(--text-sm);
+  color: var(--ink-500);
+  margin: var(--space-4) 0 0;
+}
+
+/* --- status ------------------------------------------------------------ */
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid currentcolor;
+}
+
+.status-pill::before {
+  content: '';
+  width: 0.5rem;
+  height: 0.5rem;
+  background: currentcolor;
+}
+
+.status-pill[data-tone='ok'] {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.status-pill[data-tone='ok']::before {
+  border-radius: 999px;
+}
+
+.status-pill[data-tone='warn'] {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+/* Distinct shape, so status is never conveyed by colour alone. */
+.status-pill[data-tone='warn']::before {
+  clip-path: polygon(50% 0%, 100% 100%, 0% 100%);
+}
+
+.status-pill[data-tone='bad'] {
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+.status-pill[data-tone='bad']::before {
+  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+}
+
+.component-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.component-card {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.component-card h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-500);
+}
+
+.component-detail {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-700);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.callout {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--bad);
+  background: var(--bad-soft);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+
+.callout h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-base);
+}
+
+.callout p,
+.callout p {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-700);
+}
+
+.callout ol {
+  padding-left: 1.25rem;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0.05rem 0.3rem;
+}
+
+/* --- footer ------------------------------------------------------------ */
+
+.footer {
+  margin-top: var(--space-8);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-sm);
+  color: var(--ink-500);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  justify-content: space-between;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
