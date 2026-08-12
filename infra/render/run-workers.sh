@@ -23,6 +23,28 @@
 # reports it.
 set -eu
 
+# Optional schema upgrade, off by default.
+#
+# Compose has a dedicated one-shot `migrate` service and everything else waits
+# for it to exit 0. A host without that ordering primitive needs somewhere else
+# to own it, and a pre-deploy hook is not always available - Render, for one,
+# silently ignores `preDeployCommand` on its free plan, which produces a live
+# API talking to a database that has no tables.
+#
+# This container is the right owner because there is exactly one of it. Putting
+# it on the API instead would run migrations concurrently in every replica the
+# moment the API is scaled past one.
+#
+# `alembic upgrade head` is idempotent and the seed leaves existing rows alone,
+# so a restart re-runs both harmlessly. The API reports `migrations: error`
+# until this finishes, which is readiness doing its job rather than a fault.
+if [ "${RUN_MIGRATIONS_ON_START:-false}" = "true" ]; then
+    echo "upgrading the schema before starting any worker"
+    alembic upgrade head
+    echo "seeding the workspace (idempotent)"
+    python -m yuno.scripts.seed
+fi
+
 echo "starting arq worker (jobs queue)"
 arq yuno.workers.main.WorkerSettings &
 worker_pid=$!

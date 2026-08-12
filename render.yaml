@@ -27,10 +27,11 @@ services:
     dockerCommand: uvicorn yuno.main:app --host 0.0.0.0 --port 8000 --proxy-headers
     healthCheckPath: /health/live
     autoDeployTrigger: commit
-    # Runs to completion before the new instance takes traffic, and a failure
-    # aborts the deploy - so the console is never reachable against a schema
-    # that has not been upgraded.
-    preDeployCommand: alembic upgrade head && python -m yuno.scripts.seed
+    # No preDeployCommand here on purpose. Render ignores it on the free plan -
+    # silently, so the deploy succeeds and the API serves traffic against a
+    # database with no tables. The worker owns the schema upgrade instead; see
+    # RUN_MIGRATIONS_ON_START below. On a paid plan, moving it back here is
+    # strictly better, because a failed migration then aborts the deploy.
     envVars:
       - key: DATABASE_URL
         fromDatabase:
@@ -94,6 +95,10 @@ services:
           property: connectionString
       - key: SERVICE_NAME
         value: yuno-worker
+      # This container owns the schema upgrade, because there is exactly one of
+      # it. See infra/render/run-workers.sh for why it is not on the API.
+      - key: RUN_MIGRATIONS_ON_START
+        value: "true"
       - key: AGENT_RUNTIME
         value: fake
       - key: LOG_LEVEL
@@ -147,11 +152,12 @@ services:
 
 databases:
   - name: yuno-postgres
-    plan: free
+    # Not `free`: Render permits exactly one free database per account, so a
+    # blueprint that asks for it fails on any account that already has one -
+    # which is the common case and a confusing way to find out. This tier is
+    # persistent and has no 30-day expiry.
+    plan: basic-256mb
     region: oregon
-    # Render deletes a free database 30 days after creation. The seed is
-    # idempotent and runs on every deploy, so the demo rebuilds itself; move to
-    # basic-256mb for anything that has to outlive that.
     postgresMajorVersion: "16"
 
 # --- after the first deploy -------------------------------------------------
